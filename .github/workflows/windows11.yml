@@ -1,0 +1,40 @@
+name: HypeDesk Windows 11
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+      sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - name: Verify Windows and download release
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha256 }}
+          KEY: ${{ github.token }}
+        run: |
+          $os=Get-CimInstance Win32_OperatingSystem
+          $os | Format-List Caption,Version,OSArchitecture
+          if($os.Caption -notmatch 'Windows 11'){throw 'Expected Windows 11'}
+          $headers=@{Authorization="Bearer $env:KEY"}
+          $release=Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases" -Headers $headers | ForEach-Object { $_ } | Where-Object tag_name -eq $env:TAG
+          $asset=$release.assets | Where-Object name -eq 'HypeDesk.exe'
+          if(!$asset){throw 'Missing release'}
+          $headers.Accept='application/octet-stream'
+          Invoke-WebRequest $asset.url -Headers $headers -OutFile HypeDesk.exe
+          if((Get-FileHash HypeDesk.exe).Hash -ne $env:SHA){throw 'SHA mismatch'}
+      - name: WPF smoke test
+        shell: pwsh
+        run: |
+          $p=Start-Process .\HypeDesk.exe -ArgumentList '--check --bench' -Wait -PassThru
+          if($p.ExitCode -or @(Get-Content bench.txt).Count -ne 18){throw 'Failed WPF test'}
+          Get-Content bench.txt
